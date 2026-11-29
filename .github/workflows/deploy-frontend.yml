@@ -55,8 +55,10 @@ jobs:
             npm run build
 
             echo "🚀 Restarting the website on port 3000..."
+            # No -H flag: with one, Next 14 + next-intl proxy /en back to itself
+            # in a loop (socket hang up). Port 3000 is closed in the Lightsail firewall.
             pm2 delete bondkoin-frontend 2>/dev/null || true
-            pm2 start node_modules/next/dist/bin/next --name bondkoin-frontend -- start -p 3000 -H 127.0.0.1
+            pm2 start node_modules/next/dist/bin/next --name bondkoin-frontend -- start -p 3000
             pm2 save
 
             CODE=""
