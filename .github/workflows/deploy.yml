@@ -6,6 +6,11 @@ on:
       - main
   workflow_dispatch:
 
+# Shares the server and its checkout with the website deploy; never overlap.
+concurrency:
+  group: server-deploy
+  cancel-in-progress: false
+
 jobs:
   deploy:
     name: 🚀 Deploy to AWS EC2
@@ -109,7 +114,8 @@ jobs:
             
             # Reload PM2 with clean start on Port 3001
             echo "🚀 Starting PM2 process on Port 3001..."
-            pm2 delete all 2>/dev/null || true
+            # Only this app's process: the website runs under PM2 on this box too.
+            pm2 delete bondkoin-backend 2>/dev/null || true
             PORT=3001 pm2 start dist/main.js --name "bondkoin-backend" --update-env
             pm2 save
 

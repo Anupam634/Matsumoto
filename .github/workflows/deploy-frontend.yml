@@ -1,0 +1,80 @@
+name: Deploy Frontend to AWS
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/deploy-frontend.yml'
+  workflow_dispatch:
+
+# The site and the API share one server and one checkout, so their deploys
+# must not run at the same time (both reset the checkout to origin/main).
+concurrency:
+  group: server-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: 🌐 Deploy website to AWS
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy via SSH
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          # Public value (it ships in the browser bundle), so a repo variable.
+          TURNSTILE_SITE_KEY: ${{ vars.NEXT_PUBLIC_TURNSTILE_SITE_KEY }}
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          port: 22
+          envs: TURNSTILE_SITE_KEY
+          command_timeout: 30m
+          script: |
+            set -e
+            if [ ! -d "/var/www/bondkoin/.git" ]; then
+              sudo mkdir -p /var/www && sudo chown -R $USER:$USER /var/www
+              git clone https://github.com/Anupam634/Matsumoto.git /var/www/bondkoin
+            fi
+            cd /var/www/bondkoin
+            git fetch origin main
+            git reset --hard origin/main
+
+            cd frontend
+            # NEXT_PUBLIC_* values are baked in at build time.
+            printf '%s\n' \
+              'NEXT_PUBLIC_API_URL=https://api.bondkoinlabs.com/api' \
+              'NEXT_PUBLIC_SITE_URL=https://www.bondkoinlabs.com' \
+              "NEXT_PUBLIC_TURNSTILE_SITE_KEY=${TURNSTILE_SITE_KEY}" > .env.production.local
+
+            echo "📦 Installing dependencies..."
+            npm ci
+            echo "🔨 Building Next.js..."
+            npm run build
+
+            echo "🚀 Restarting the website on port 3000..."
+            pm2 delete bondkoin-frontend 2>/dev/null || true
+            pm2 start node_modules/next/dist/bin/next --name bondkoin-frontend -- start -p 3000 -H 127.0.0.1
+            pm2 save
+
+            CODE=""
+            for attempt in $(seq 1 15); do
+              CODE=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/en || true)
+              [ "$CODE" = "200" ] && echo "✅ Website up after ${attempt} attempt(s)" && break
+              sleep 2
+            done
+            if [ "$CODE" != "200" ]; then
+              echo "❌ Website never came up (last status: ${CODE:-no response})."
+              pm2 logs bondkoin-frontend --lines 80 --nostream || true
+              exit 1
+            fi
+
+            sudo cp /var/www/bondkoin/frontend/nginx/frontend.conf /etc/nginx/conf.d/frontend.conf
+            sudo nginx -t && sudo systemctl reload nginx
+
+            if command -v certbot &> /dev/null; then
+              sudo certbot --nginx -d bondkoinlabs.com -d www.bondkoinlabs.com --non-interactive --agree-tos -m hello@bondkoinlabs.com --redirect || echo "⚠️ Certbot notice: SSL will activate once both DNS records point here."
+            fi
+            echo "✅ Website deploy finished."
