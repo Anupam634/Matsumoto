@@ -23,12 +23,13 @@ jobs:
         uses: appleboy/ssh-action@v1.0.3
         env:
           ENV_CONTENT: ${{ secrets.ENV_FILE || secrets.BACKEND_ENV }}
+          TURNSTILE_SECRET: ${{ secrets.TURNSTILE_SECRET_KEY }}
         with:
           host: ${{ secrets.EC2_HOST }}
           username: ${{ secrets.EC2_USER }}
           key: ${{ secrets.EC2_SSH_KEY }}
           port: 22
-          envs: ENV_CONTENT
+          envs: ENV_CONTENT,TURNSTILE_SECRET
           script: |
             set -e
             echo "⚡ Starting automated deployment on AWS EC2..."
@@ -95,6 +96,14 @@ jobs:
             sudo systemctl enable --now redis-server
             sed -i '/^REDIS_URL=/d' .env 2>/dev/null || true
             echo 'REDIS_URL="redis://127.0.0.1:6379"' >> .env
+
+            # The Turnstile widget lives in our own Cloudflare account; its secret
+            # is the TURNSTILE_SECRET_KEY repo secret and must match the site key
+            # the website is built with (repo variable NEXT_PUBLIC_TURNSTILE_SITE_KEY).
+            if [ -n "$TURNSTILE_SECRET" ]; then
+              sed -i '/^TURNSTILE_SECRET_KEY=/d' .env
+              echo "TURNSTILE_SECRET_KEY=\"$TURNSTILE_SECRET\"" >> .env
+            fi
             
             # Install npm dependencies
             echo "📦 Installing npm dependencies..."
